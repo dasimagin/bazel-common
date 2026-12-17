@@ -24,3 +24,6 @@ curl and zstd. Pass `--archive PATH` to reuse an upstream download.
 Run `llvm_lite/verify.sh` with Bazelisk to test the archive in `out/`.
 The script creates a temporary Bazel consumer with the local archive URL
 and checksum.
+
+On Linux the upstream LLDB binary requires `libpython3.14.so.1.0` on the
+dynamic loader's search path. CI uses Python 3.14 from actions/setup-python.
