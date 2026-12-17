@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import os
 import platform
 import subprocess
 import tarfile
@@ -15,8 +16,9 @@ HOSTS = {
     ("Linux", "aarch64"): ("Linux-ARM64", "830ceb70edf63849ce66e97bf85310a3bf2bdd04c860a9f2fa4ef1560e290cef"),
 }
 LICENSE_SHA = "8d85c1057d742e597985c7d4e6320b015a9139385cff4cbae06ffc0ebe89afee"
-TOOLS = set("""
-clang clang-23 clang++ clang-cpp clang-format clang-tidy
+MAJOR = VERSION.split(".")[0]
+TOOLS = set(f"""
+clang clang-{MAJOR} clang++ clang-cpp clang-format clang-tidy
 lldb lldb-argdumper lldb-server lld ld.lld ld64.lld llvm-ar llvm-ranlib
 llvm-libtool-darwin
 """.split())
@@ -74,7 +76,7 @@ def extract(archive, dest):
 
 
 def pack(root, output):
-    with subprocess.Popen(["zstd", "-q", "-9", "-T2", "-f", "-o", output], stdin=subprocess.PIPE) as proc:
+    with subprocess.Popen(["zstd", "-q", "--ultra", "-22", "-T2", "-f", "-o", output], stdin=subprocess.PIPE) as proc:
         with tarfile.open(fileobj=proc.stdin, mode="w|") as tar:
             for path in sorted(root.rglob("*")):
                 if path.is_dir() and not path.is_symlink():
@@ -94,6 +96,7 @@ def pack(root, output):
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--version", action="version", version=VERSION)
     parser.add_argument("--archive", type=Path, help="Use a local copy of the upstream tar.zst")
     args = parser.parse_args()
     host, expected = HOSTS[platform.system(), platform.machine()]
@@ -104,6 +107,7 @@ def main():
         source = args.archive or Path(work) / name
         if not args.archive:
             download(f"https://github.com/llvm/llvm-project/releases/download/llvmorg-{VERSION}/{name}", source)
+        original_size = source.stat().st_size
         if digest(source) != expected:
             raise ValueError(f"SHA-256 mismatch for {name}")
         root = extract(source, Path(work) / "extract")
@@ -114,7 +118,12 @@ def main():
         pack(root, output)
     checksum = digest(output)
     output.with_suffix(".zst.sha256").write_text(f"{checksum}  {output.name}\n")
-    print(f"{output}: {output.stat().st_size / 2**20:.1f} MiB, SHA-256 {checksum}")
+    size = output.stat().st_size
+    print(f"{output}: {size / 2**20:.1f} MiB, SHA-256 {checksum}")
+    if path := os.getenv("GITHUB_OUTPUT"):
+        with open(path, "a") as f:
+            print(f"sizes={original_size / 2**20:.1f} MiB | {size / 2**20:.1f} MiB | "
+                  f"{1 - size / original_size:.1%}", file=f)
 
 
 if __name__ == "__main__":

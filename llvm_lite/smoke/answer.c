@@ -1,5 +1,5 @@
-#if !defined(__clang__) || __clang_major__ != 23
-#error Expected Clang 23
+#if !defined(__clang__) || __clang_major__ != EXPECTED_CLANG_MAJOR
+#error Unexpected Clang version
 #endif
 
 int answer(void) {
