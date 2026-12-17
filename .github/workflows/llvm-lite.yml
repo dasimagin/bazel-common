@@ -2,26 +2,37 @@ name: LLVM Lite
 
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - llvm_lite/**
-      - .bazelversion
-      - .github/workflows/llvm-lite.yml
+    inputs:
+      publish:
+        description: Publish release
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
+concurrency:
+  group: llvm-lite-${{ github.ref }}-${{ inputs.publish }}
+  cancel-in-progress: ${{ !inputs.publish }}
+
 jobs:
   package:
+    outputs:
+      mac_arm: ${{ steps.report.outputs.mac_arm }}
+      linux_x64: ${{ steps.report.outputs.linux_x64 }}
+      linux_arm: ${{ steps.report.outputs.linux_arm }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - runner: macos-15
+            key: mac_arm
             arch: arm64
           - runner: ubuntu-24.04
+            key: linux_x64
             arch: x86_64
           - runner: ubuntu-24.04-arm
+            key: linux_arm
             arch: aarch64
     runs-on: ${{ matrix.runner }}
     steps:
@@ -35,12 +46,81 @@ jobs:
           python-version: '3.14'
       - uses: bazel-contrib/setup-bazel@0.19.2
       - name: Package LLVM
+        id: pack
         run: python3 llvm_lite/pack.py
       - name: Test archive
+        id: test
         run: llvm_lite/verify.sh
+      - name: Report results
+        id: report
+        if: ${{ !cancelled() }}
+        env:
+          SIZES: ${{ steps.pack.outputs.sizes || '- | - | -' }}
+          TESTS: ${{ steps.test.outcome }}
+        run: echo "${{ matrix.key }}=$SIZES | $TESTS" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v6
         with:
           name: llvm-lite-${{ matrix.runner }}
-          path: out/*
+          path: |
+            out/*.tar.zst
+            out/*.tar.zst.sha256
           if-no-files-found: error
           compression-level: 0
+
+  summary:
+    needs: package
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Summarize archives
+        env:
+          MAC_ARM: ${{ needs.package.outputs.mac_arm }}
+          LINUX_X64: ${{ needs.package.outputs.linux_x64 }}
+          LINUX_ARM: ${{ needs.package.outputs.linux_arm }}
+        run: |
+          missing='- | - | - | unavailable'
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ## LLVM Lite
+
+          | Platform | Original | Lite | Reduction | Tests |
+          | --- | ---: | ---: | ---: | --- |
+          | macOS ARM64 | ${MAC_ARM:-$missing} |
+          | Linux x86_64 | ${LINUX_X64:-$missing} |
+          | Linux ARM64 | ${LINUX_ARM:-$missing} |
+          EOF
+
+  release:
+    if: inputs.publish
+    needs: [package, summary]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: llvm-lite-*
+          path: out
+          merge-multiple: true
+      - name: Publish verified archives
+        working-directory: out
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(python3 ../llvm_lite/pack.py --version)
+          tag="llvm-lite-$version-${GITHUB_SHA:0:8}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists. Skipping publication."
+            exit 0
+          fi
+          assets=()
+          for host in macOS-ARM64 Linux-X64 Linux-ARM64; do
+            archive="llvm-lite-$version-$host.tar.zst"
+            sha256sum --check "$archive.sha256"
+            assets+=("$archive" "$archive.sha256")
+          done
+          gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" \
+            --notes "LLVM Lite $version for macOS ARM64, Linux x86_64 and Linux ARM64." \
+            "${assets[@]}"
