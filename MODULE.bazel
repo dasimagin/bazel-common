@@ -1,0 +1,1 @@
+module(name = "dasimagin_bazel_common")
