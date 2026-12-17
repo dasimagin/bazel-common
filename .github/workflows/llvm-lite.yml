@@ -1,0 +1,46 @@
+name: LLVM Lite
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - llvm_lite/**
+      - .bazelversion
+      - .github/workflows/llvm-lite.yml
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Verify host architecture
+        run: |
+          uname -a
+          test "$(uname -m)" = "${{ matrix.arch }}"
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: bazel-contrib/setup-bazel@0.19.2
+      - name: Package LLVM
+        run: python3 llvm_lite/pack.py
+      - name: Test archive
+        run: llvm_lite/verify.sh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: llvm-lite-${{ matrix.runner }}
+          path: out/*
+          if-no-files-found: error
+          compression-level: 0
