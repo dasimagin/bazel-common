@@ -18,3 +18,9 @@ required by Bazel's toolchains_llvm. The host still provides the system SDK.
 Verify each upstream SHA-256 before extraction. Test the packaged compiler
 on the target host with a C23 library and a C++ program built by Bazel.
 Check formatting, static analysis and debug symbols using the same archive.
+
+Run `python3 llvm_lite/pack.py` from the repository root with Python 3.12+,
+curl and zstd. Pass `--archive PATH` to reuse an upstream download.
+Run `llvm_lite/verify.sh` with Bazelisk to test the archive in `out/`.
+The script creates a temporary Bazel consumer with the local archive URL
+and checksum.
